@@ -40,8 +40,11 @@ namespace Dali
         lock();
         _dll.process();
 
-        for(auto &r : _responses)
+        // Index-Schleife statt range-for: erase() während range-for macht den Iterator ungültig
+        for(size_t i = 0; i < _responses.size();)
         {
+            Response &r = _responses[i];
+
             if(r.state == ResponseState::SENT && ((micros() - r.sent) > 50000))
             {
                 r.state = ResponseState::NO_ANSWER;
@@ -52,16 +55,20 @@ namespace Dali
             {
                 // We got a response but no one cares...
                 // printf("Response %u not handled\n", r.ref);
-                removeResponse(r.ref);
+                _responses.erase(_responses.begin() + i);
+                continue;
             }
 
             if(r.state == ResponseState::WAITING && ((micros() - r.ref) > 10000000))
             {
                 // It seems we did not send it...
                 // TODO handle it
-                printf("Frame not sent %i - %i (%i)\n", r.ref, micros(), micros() - r.ref);
-                removeResponse(r.ref);
+                printf("Frame not sent %lu - %lu (%lu)\n", (unsigned long)r.ref, (unsigned long)micros(), (unsigned long)(micros() - r.ref));
+                _responses.erase(_responses.begin() + i);
+                continue;
             }
+
+            i++;
         }
         unlock();
     }
@@ -95,10 +102,12 @@ namespace Dali
         {
             if(r.ref == ref)
             {
-                if(r.state == ResponseState::RECEIVED || r.state == ResponseState::NO_ANSWER)
+                // Kopie vor dem Entfernen, sonst zeigt r auf das nachgerückte Element
+                Response copy = r;
+                if(copy.state == ResponseState::RECEIVED || copy.state == ResponseState::NO_ANSWER)
                     removeResponse(ref);
                 unlock();
-                return r;
+                return copy;
             }
         }
 
