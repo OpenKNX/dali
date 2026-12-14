@@ -1,8 +1,10 @@
 #pragma once
-#ifdef ARDUINO_ARCH_ESP32
+#include "Dali/Platform.h"
+#ifdef DALI_ARCH_ESP32
 #include "Dali/Transmitter/Base.h"
 #include "Dali/defines.h"
 #include "driver/rmt_tx.h"
+#include "soc/soc_caps.h"
 
 namespace Dali
 {

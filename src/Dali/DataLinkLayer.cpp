@@ -1,10 +1,10 @@
 #include "Dali/DataLinkLayer.h"
 
-#ifdef ARDUINO_ARCH_ESP32
+#ifdef DALI_ARCH_ESP32
 #include "Dali/Receiver/Rmt.h"
 #include "Dali/Transmitter/Rmt.h"
 #endif
-#ifdef ARDUINO_ARCH_RP2040
+#ifdef DALI_ARCH_RP2040
 #include "Dali/Receiver/Pio.h"
 #include "Dali/Transmitter/Pio.h"
 #endif
@@ -78,14 +78,15 @@ namespace Dali
         _rxQueue.push(frame);
     };
 
-    void DataLinkLayer::init(uint tx, uint rx)
+    void DataLinkLayer::init(uint tx, uint rx, int rxTaskCore)
     {
         // Initialize the transmitter and receiver based on the architecture.
-#ifdef ARDUINO_ARCH_ESP32
-        _rxReceiver = new Dali::Receiver::Rmt(this, rx);
+#ifdef DALI_ARCH_ESP32
+        _rxReceiver = new Dali::Receiver::Rmt(this, rx, rxTaskCore);
         _txTransmitter = new Dali::Transmitter::Rmt(this, tx);
 #endif
-#ifdef ARDUINO_ARCH_RP2040
+#ifdef DALI_ARCH_RP2040
+        (void)rxTaskCore; // RX runs in PIO, no task
         _rxReceiver = new Dali::Receiver::Pio(this, rx);
         _txTransmitter = new Dali::Transmitter::Pio(this, tx);
 #endif

@@ -1,7 +1,7 @@
 #pragma once
 #include "Dali/Frame.h"
 #include "Dali/defines.h"
-#include <Arduino.h>
+#include "Dali/Platform.h"
 
 namespace Dali
 {
@@ -20,7 +20,7 @@ namespace Dali
             DataLinkLayer *_dll;
 
           public:
-            Base(DataLinkLayer *dll, uint pin) : _dll(dll), _pin(pin) {}
+            Base(DataLinkLayer *dll, uint pin) : _pin(pin), _dll(dll) {}
             virtual void transmitFrame(Frame frame) = 0;
             virtual void process();
             bool transmitting();

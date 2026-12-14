@@ -1,4 +1,5 @@
-#ifdef ARDUINO_ARCH_ESP32
+#include "Dali/Platform.h"
+#ifdef DALI_ARCH_ESP32
 #include "Dali/Transmitter/Rmt.h"
 #include "Dali/Receiver/Rmt.h"
 
@@ -12,7 +13,7 @@ namespace Dali
                 .gpio_num = (gpio_num_t)_pin,
                 .clk_src = RMT_CLK_SRC_DEFAULT,
                 .resolution_hz = 1000000, // 1 MHz resolution (1 microsecond per tick)
-                .mem_block_symbols = 64,
+                .mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL,
                 .trans_queue_depth = 4,
                 .flags = {
                     .invert_out = false,

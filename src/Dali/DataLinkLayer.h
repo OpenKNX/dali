@@ -1,5 +1,5 @@
 #pragma once
-#include <Arduino.h>
+#include "Dali/Platform.h"
 #include <functional>
 #include <queue>
 
@@ -33,7 +33,8 @@ namespace Dali
 
       public:
         bool transmitFrame(Frame frame);
-        void init(uint tx, uint rx);
+        /** rxTaskCore: core of the RX task (ESP32 only), DALI_TASK_CORE_AUTO lets the library choose. */
+        void init(uint tx, uint rx, int rxTaskCore = DALI_TASK_CORE_AUTO);
         void process();
         void registerMonitor(std::function<void(Frame)> callback);
         bool receiving();

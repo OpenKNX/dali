@@ -1,5 +1,5 @@
 #pragma once
-#include "Arduino.h"
+#include "Dali/Platform.h"
 
 namespace Dali {
     /** DALI commands */

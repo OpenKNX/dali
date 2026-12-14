@@ -1,12 +1,12 @@
 #pragma once
-#include "Arduino.h"
+#include "Dali/Platform.h"
 #include "Commands.h"
 #include "Dali/Frame.h"
 #include "DataLinkLayer.h"
-#if defined(ARDUINO_ARCH_ESP32)
+#if defined(DALI_ARCH_ESP32)
   #include "freertos/FreeRTOS.h"
   #include "freertos/semphr.h"
-#elif defined(ARDUINO_ARCH_RP2040)
+#elif defined(DALI_ARCH_RP2040)
   #include "pico/mutex.h"
 #endif
 
@@ -34,9 +34,9 @@ namespace Dali
     {
         DataLinkLayer _dll;
         std::vector<Response> _responses;
-        #if defined(ARDUINO_ARCH_ESP32)
+        #if defined(DALI_ARCH_ESP32)
             SemaphoreHandle_t _mutex;
-        #elif defined(ARDUINO_ARCH_RP2040)
+        #elif defined(DALI_ARCH_RP2040)
             mutex_t _mutex;
         #endif
         void lock();
@@ -47,7 +47,7 @@ namespace Dali
 
         public:
             Master();
-            void init(uint tx, uint rx);
+            void init(uint tx, uint rx, int rxTaskCore = DALI_TASK_CORE_AUTO);
             void process();
 
             void registerMonitor(std::function<void(Frame)> callback);

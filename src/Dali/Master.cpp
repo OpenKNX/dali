@@ -4,33 +4,33 @@ namespace Dali
 {
     Master::Master()
     {
-    #if defined(ARDUINO_ARCH_ESP32)
+    #if defined(DALI_ARCH_ESP32)
         _mutex = xSemaphoreCreateMutex();
-    #elif defined(ARDUINO_ARCH_RP2040)
+    #elif defined(DALI_ARCH_RP2040)
         mutex_init(&_mutex);
     #endif
     }
 
     void Master::lock() {
-    #if defined(ARDUINO_ARCH_ESP32)
+    #if defined(DALI_ARCH_ESP32)
         xSemaphoreTake(_mutex, portMAX_DELAY);
-    #elif defined(ARDUINO_ARCH_RP2040)
+    #elif defined(DALI_ARCH_RP2040)
         mutex_enter_blocking(&_mutex);
     #endif
     }
 
     void Master::unlock() {
-    #if defined(ARDUINO_ARCH_ESP32)
+    #if defined(DALI_ARCH_ESP32)
         xSemaphoreGive(_mutex);
-    #elif defined(ARDUINO_ARCH_RP2040)
+    #elif defined(DALI_ARCH_RP2040)
         mutex_exit(&_mutex);
     #endif
     }
 
-    void Master::init(uint tx, uint rx)
+    void Master::init(uint tx, uint rx, int rxTaskCore)
     {
         lock();
-        _dll.init(tx, rx);
+        _dll.init(tx, rx, rxTaskCore);
         _dll.registerMonitor([this](Frame frame) { this->receivedFrame(frame); });
         unlock();
     }
@@ -63,7 +63,7 @@ namespace Dali
             {
                 // It seems we did not send it...
                 // TODO handle it
-                printf("Frame not sent %lu - %lu (%lu)\n", (unsigned long)r.ref, (unsigned long)micros(), (unsigned long)(micros() - r.ref));
+                DALI_LOGW("Frame not sent %lu - %lu (%lu)", (unsigned long)r.ref, (unsigned long)micros(), (unsigned long)(micros() - r.ref));
                 _responses.erase(_responses.begin() + i);
                 continue;
             }

@@ -1,8 +1,13 @@
 #pragma once
-#ifdef ARDUINO_ARCH_ESP32
+#include "Dali/Platform.h"
+#ifdef DALI_ARCH_ESP32
 #include "Dali/Receiver/Base.h"
 #include "Dali/defines.h"
 #include "driver/rmt_rx.h"
+#include "soc/soc_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
 
 // Umwandlung von TE (in Mikrosekunden) auf die Anzahl der RMT-Symbole
 #define DALI_TE_TO_RMT(x) ((uint16_t)((x) * (DALI_RMT_RESOLUTION_HZ / 1000000.0)))
@@ -47,7 +52,7 @@ namespace Dali
             QueueHandle_t _queueHandle;
 
           public:
-            Rmt(DataLinkLayer *dll, uint pin);
+            Rmt(DataLinkLayer *dll, uint pin, int taskCore = DALI_TASK_CORE_AUTO);
             static void interrupt(void *pvParameters);
             static void task(void *pvParameters);
             static bool callback(rmt_channel_handle_t channel, const rmt_rx_done_event_data_t *edata, void *user_data);

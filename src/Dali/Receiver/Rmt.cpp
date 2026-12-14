@@ -1,10 +1,15 @@
-#ifdef ARDUINO_ARCH_ESP32
+#include "Dali/Platform.h"
+#ifdef DALI_ARCH_ESP32
 #include "Dali/Receiver/Rmt.h"
+#ifndef ARDUINO
+#include "driver/gpio.h"
+#include "esp_log.h"
+#endif
 namespace Dali
 {
     namespace Receiver
     {
-        Rmt::Rmt(DataLinkLayer *dll, uint pin) : Base(dll, pin)
+        Rmt::Rmt(DataLinkLayer *dll, uint pin, int taskCore) : Base(dll, pin)
         {
             // digitalWrite(8, HIGH);
             sprintf(_taskName, "%s%d", "dalirmtrx", pin);
@@ -12,7 +17,8 @@ namespace Dali
                 .gpio_num = (gpio_num_t)pin,
                 .clk_src = RMT_CLK_SRC_DEFAULT,
                 .resolution_hz = DALI_RMT_RESOLUTION_HZ,
-                .mem_block_symbols = DALI_RX_BITS, // amount of RMT symbols that the channel can store at a time
+                // One memory block of the chip (ESP32: 64, ESP32-H2/S3/C6: 48). A frame (32 bit + start + 2 stop) needs max. 35 symbols.
+                .mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL,
                 //.intr_priority = 2
             };
 
@@ -33,15 +39,40 @@ namespace Dali
             // truncates incoming frames (reported as bits=6/7/0 by the gateway
             // daliMonitor). Pinning to core 1 isolates from WiFi (core 0);
             // priority 10 keeps the loopTask (prio 1) from blocking us.
-            xTaskCreatePinnedToCore(Rmt::task, _taskName, 4096, this, 10, &_taskHandle, 1);
+            // DALI_TASK_CORE_AUTO: core 1 on dual-core chips, no affinity on single-core chips (e.g. ESP32-H2).
+            BaseType_t core = tskNO_AFFINITY;
+            if (taskCore == DALI_TASK_CORE_AUTO)
+            {
+                if (portNUM_PROCESSORS > 1) core = 1;
+            }
+            else if (taskCore >= 0 && taskCore < portNUM_PROCESSORS)
+            {
+                core = taskCore;
+            }
+            else
+            {
+                DALI_LOGW("invalid RX task core %d, using no affinity", taskCore);
+            }
+            xTaskCreatePinnedToCore(Rmt::task, _taskName, 4096, this, 10, &_taskHandle, core);
             ESP_ERROR_CHECK(rmt_new_rx_channel(&_channelConfig, &_channelHandle));
             ESP_ERROR_CHECK(rmt_rx_register_event_callbacks(_channelHandle, &callback, _queueHandle));
             ESP_ERROR_CHECK(rmt_enable(_channelHandle));
 
             // Start receiving
+#ifdef ARDUINO
             pinMode(pin, INPUT_PULLUP);
             rmt_receive(_channelHandle, _symbols, sizeof(_symbols), &_receiveConfig);
             attachInterruptArg(pin, Rmt::interrupt, this, CHANGE);
+#else
+            ESP_ERROR_CHECK(gpio_set_pull_mode((gpio_num_t)pin, GPIO_PULLUP_ONLY));
+            rmt_receive(_channelHandle, _symbols, sizeof(_symbols), &_receiveConfig);
+            // The ISR service is shared: it is already installed if a second bus or another component uses it.
+            esp_err_t err = gpio_install_isr_service(0);
+            if (err != ESP_ERR_INVALID_STATE) ESP_ERROR_CHECK(err);
+            ESP_ERROR_CHECK(gpio_set_intr_type((gpio_num_t)pin, GPIO_INTR_ANYEDGE));
+            ESP_ERROR_CHECK(gpio_isr_handler_add((gpio_num_t)pin, Rmt::interrupt, this));
+            ESP_ERROR_CHECK(gpio_intr_enable((gpio_num_t)pin));
+#endif
         }
 
         bool Rmt::callback(rmt_channel_handle_t channel, const rmt_rx_done_event_data_t *edata, void *user_data)
@@ -109,10 +140,10 @@ namespace Dali
                 // skip on error
                 if (error)
                 {
-                    printf("Error (%u)\n", counter);
+                    DALI_LOGW("Rx<%u>: invalid frame (halfbit %u)", _pin, (unsigned)counter);
                     for (size_t i = 0; i < data.num_symbols; i++)
                     {
-                        printf(" - %u: %u (%u) %u (%u)\n", i, data.received_symbols[i].duration0, data.received_symbols[i].level0, data.received_symbols[i].duration1, data.received_symbols[i].level1);
+                        DALI_LOGD(" - %u: %u (%u) %u (%u)", (unsigned)i, (unsigned)data.received_symbols[i].duration0, (unsigned)data.received_symbols[i].level0, (unsigned)data.received_symbols[i].duration1, (unsigned)data.received_symbols[i].level1);
                     }
                     break;
                 }
