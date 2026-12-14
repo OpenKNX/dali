@@ -1,5 +1,6 @@
 #pragma once
 #include <deque>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <ostream>
@@ -75,6 +76,16 @@ class DaliBus : public ::testing::Test
     {
         auto slave = std::make_unique<Dali::Slave>(dll);
         for (Dali::DeviceTypes::Base *dt : deviceTypes) slave->addDeviceType(*dt);
+        slave->init();
+        slaves.push_back(std::move(slave));
+        return *slaves.back();
+    }
+
+    /** Creates a slave, calls setup (busUnit, addMemoryBank, storage, ...) and initialises it. */
+    Dali::Slave &addSlaveWith(std::function<void(Dali::Slave &)> setup)
+    {
+        auto slave = std::make_unique<Dali::Slave>(dll);
+        setup(*slave);
         slave->init();
         slaves.push_back(std::move(slave));
         return *slaves.back();

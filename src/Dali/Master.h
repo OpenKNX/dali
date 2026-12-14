@@ -75,6 +75,20 @@ namespace Dali
              * Set DTRs before, a DTR between EDT and the command cancels EDT.
              */
             uint32_t sendExtendedCommand(uint8_t address, uint8_t deviceType, uint8_t command, bool isGroup = false, bool response = false, bool sendTwice = false);
+            /**
+             * Memory banks (IEC 62386-102 9.10). Reading: selectMemoryLocation(), then sendReadMemoryLocation()
+             * once per byte (the gear increments DTR0). Writing: selectMemoryLocation(bank, 0x02),
+             * sendEnableWriteMemory(), sendWriteMemoryLocation(0x55) to unlock, then the data (DTR0 continues at 0x03),
+             * at last select 0x02 again and write 0xFF to lock. Every other command in between ends the write enable.
+             */
+            /** DTR1 = bank, DTR0 = location. */
+            void selectMemoryLocation(uint8_t bank, uint8_t location);
+            /** READ MEMORY LOCATION (DTR1, DTR0). Returns ref, NO = location not implemented. */
+            uint32_t sendReadMemoryLocation(uint8_t address, bool isGroup = false);
+            /** ENABLE WRITE MEMORY, sent twice. */
+            void sendEnableWriteMemory(uint8_t address, bool isGroup = false);
+            /** WRITE MEMORY LOCATION (DTR1, DTR0, data), answer = data if written, NO if not. reply = false: - NO REPLY. Returns ref. */
+            uint32_t sendWriteMemoryLocation(uint8_t data, bool reply = true);
             /** Send a raw telegram */
             uint32_t sendRaw(Frame frame, bool response = false);
 

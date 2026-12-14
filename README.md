@@ -59,3 +59,27 @@ void onDaliFrame(Dali::Frame frame)
 At present, only the RMT and PIO implementations are available. In theory, a software-based transmitter and an interrupt-based receiver could also be developed. However, since the existing solutions meet the current requirements, these alternatives have not been implemented. Pull requests are, however, very welcome.
 
  
+
+## Slave: memory banks and storage
+
+Memory banks follow IEC 62386-102 9.10. Bank 0 is built into every `Dali::Slave`, further banks
+(e.g. `Dali::MemoryBanks::Bank1` for OEM data) are attached before `init()`. Own banks derive from
+`Dali::MemoryBanks::Base`, which already handles location 0x00, the lock byte 0x02 and 0xFF.
+
+```
+static Dali::BusUnitInfo unit;          // GTIN, serial number, versions; shared by all slaves of the device
+static Dali::Storage::Nvs storage;      // ESP32 (nvs_flash_init() first); Arduino/RP2040: Dali::Storage::LittleFs (LittleFS.begin() first)
+static Dali::MemoryBanks::Bank1 bank1;
+
+slave.busUnit(unit, 0);                 // index of the slave in the device (memory bank 0, location 0x1A)
+slave.storage(storage);
+slave.addMemoryBank(bank1);
+slave.init();
+```
+
+Changed non-volatile content is saved by `slave.process()` after `DALI_NVM_SAVE_DELAY_US` (2 s) without further
+changes and while the bus is idle. `slave.flush()` saves immediately. Every record carries a layout version and a
+CRC32; missing or damaged records give the factory values.
+
+The master helpers `selectMemoryLocation()`, `sendReadMemoryLocation()`, `sendEnableWriteMemory()` and
+`sendWriteMemoryLocation()` build the read and write sequences.

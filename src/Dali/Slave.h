@@ -4,9 +4,23 @@
 #include "Dali/Frame.h"
 #include "Dali/DeviceTypes/Base.h"
 #include "Dali/DataLinkLayer/Base.h"
+#include "Dali/BusUnitInfo.h"
+#include "Dali/MemoryBanks/Base.h"
+#include "Dali/MemoryBanks/Bank0.h"
+#include "Dali/Storage/Base.h"
 
 #ifndef DALI_MAX_DEVICE_TYPES
 #define DALI_MAX_DEVICE_TYPES 4
+#endif
+
+#ifndef DALI_MAX_MEMORY_BANKS
+/** Memory banks in addition to the built-in bank 0. */
+#define DALI_MAX_MEMORY_BANKS 4
+#endif
+
+#ifndef DALI_NVM_SAVE_DELAY_US
+/** Changed non-volatile values are saved after this time without further changes (max. 30 s, IEC 62386-102 9.17). */
+#define DALI_NVM_SAVE_DELAY_US 2000000UL
 #endif
 
 namespace Dali
@@ -67,6 +81,19 @@ namespace Dali
         uint8_t _repeatDeviceType = DEVICE_TYPE_NONE;
         unsigned long _repeatTime = 0;
 
+        /** Memory bank 0 (mandatory, read-only). */
+        MemoryBanks::Bank0 _bank0;
+        /** Further memory banks (1, 2-199, 200-255). */
+        std::array<MemoryBanks::Base *, DALI_MAX_MEMORY_BANKS> _memoryBanks{};
+        uint8_t _memoryBankCount = 0;
+        /** writeEnableState (IEC 62386-102 9.10.6.1), set by ENABLE WRITE MEMORY. */
+        bool _writeEnabled = false;
+
+        Storage::Base *_storage = nullptr;
+        /** A memory bank has unsaved changes since _nvmChangeTime. */
+        bool _nvmPending = false;
+        unsigned long _nvmChangeTime = 0;
+
         void receivedFrame(Frame frame);
         /** Checks the address byte of a forward frame. true: frame is for this slave, false: ignore it. */
         bool isAddressed(const Frame &frame) const;
@@ -85,6 +112,18 @@ namespace Dali
         uint8_t limitLevel(uint8_t level) const;
         DeviceTypes::Base *findDeviceType(uint8_t type) const;
 
+        /** READ MEMORY LOCATION (DTR1, DTR0). */
+        void readMemoryLocation();
+        /** WRITE MEMORY LOCATION (- NO REPLY) (DTR1, DTR0, data). */
+        void writeMemoryLocation(uint8_t data, bool reply);
+        /** RESET MEMORY BANK (DTR0). */
+        void resetMemoryBanks();
+        /** Remembers a change of non-volatile memory bank content for the deferred save. */
+        void checkMemoryBankDirty(MemoryBanks::Base &bank);
+        void memoryBankKey(const MemoryBanks::Base &bank, char *key, size_t size) const;
+        void loadMemoryBanks();
+        void saveMemoryBanks();
+
         void shortAddress(uint8_t address) { _shortAddress = address; }
         void longAddress(uint32_t address) { _longAddress = address & 0xFFFFFF; }
         void groups(uint16_t groups) { _groups = groups; }
@@ -102,6 +141,23 @@ namespace Dali
 
         /** Attaches a device type. Call before init(). false if DALI_MAX_DEVICE_TYPES is reached or the type exists. */
         bool addDeviceType(DeviceTypes::Base &deviceType);
+
+        /**
+         * Bus unit (physical device) this slave belongs to, shown in memory bank 0 (IEC 62386-102 9.10.7).
+         * index: index of this slave in the bus unit (0 to info.controlGearUnits - 1), also used for the storage keys.
+         * Call before init(). info must outlive the slave.
+         */
+        void busUnit(const BusUnitInfo &info, uint8_t index) { _bank0.busUnit(info, index); }
+
+        /** Attaches a memory bank (number 1-255). Call before init(). false if DALI_MAX_MEMORY_BANKS is reached or the number exists. */
+        bool addMemoryBank(MemoryBanks::Base &bank);
+        /** Memory bank with this number (0 = built-in bank 0), nullptr if not implemented. */
+        MemoryBanks::Base *memoryBank(uint8_t number);
+
+        /** Non-volatile storage for memory banks. Optional, call before init(). One storage can be used by all slaves. */
+        void storage(Storage::Base &storage) { _storage = &storage; }
+        /** Saves unsaved changes now, e.g. before a planned restart. */
+        void flush();
 
         /** Registers the slave with the DataLinkLayer, generates a new random long address and sets the power on level. Call once after dll.init(). */
         void init();
@@ -124,5 +180,7 @@ namespace Dali
         uint8_t dtr0() const { return _dtr0; }
         uint8_t dtr1() const { return _dtr1; }
         uint8_t dtr2() const { return _dtr2; }
+
+        bool writeEnabled() const { return _writeEnabled; }
     };
 }; // namespace Dali

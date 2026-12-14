@@ -1,5 +1,6 @@
 #include "Slave.h"
 #include "Dali/Commands.h"
+#include <stdio.h>
 
 namespace Dali
 {
@@ -19,6 +20,8 @@ namespace Dali
     static constexpr uint8_t SPECIAL_ENABLE_DEVICE_TYPE = 0xC1;
     static constexpr uint8_t SPECIAL_SET_DTR1 = 0xC3;
     static constexpr uint8_t SPECIAL_SET_DTR2 = 0xC5;
+    static constexpr uint8_t SPECIAL_WRITE_MEMORY_LOCATION = 0xC7;
+    static constexpr uint8_t SPECIAL_WRITE_MEMORY_LOCATION_NO_REPLY = 0xC9;
 
     static constexpr uint8_t YES = 0xFF;
     static constexpr unsigned long REPEAT_TIMEOUT_US = 100000;              // send twice within 100 ms
@@ -45,6 +48,23 @@ namespace Dali
         return true;
     }
 
+    bool Slave::addMemoryBank(MemoryBanks::Base &bank)
+    {
+        if (bank.number() == 0) return false; // bank 0 is built in
+        if (_memoryBankCount >= _memoryBanks.size()) return false;
+        if (memoryBank(bank.number())) return false;
+        _memoryBanks[_memoryBankCount++] = &bank;
+        return true;
+    }
+
+    MemoryBanks::Base *Slave::memoryBank(uint8_t number)
+    {
+        if (number == 0) return &_bank0;
+        for (uint8_t i = 0; i < _memoryBankCount; i++)
+            if (_memoryBanks[i]->number() == number) return _memoryBanks[i];
+        return nullptr;
+    }
+
     DeviceTypes::Base *Slave::findDeviceType(uint8_t type) const
     {
         for (uint8_t i = 0; i < _deviceTypeCount; i++)
@@ -64,6 +84,16 @@ namespace Dali
             _deviceTypes[i]->init(*this);
             DALI_LOGI("Slave<%p>: device type %u", (void *)this, (unsigned)_deviceTypes[i]->type());
         }
+
+        // memory banks: number of the last bank in bank 0, power on values, content from the storage
+        uint8_t lastBank = 0;
+        for (uint8_t i = 0; i < _memoryBankCount; i++)
+            if (_memoryBanks[i]->number() > lastBank) lastBank = _memoryBanks[i]->number();
+        _bank0.lastBank(lastBank);
+        _bank0.powerOn();
+        for (uint8_t i = 0; i < _memoryBankCount; i++) _memoryBanks[i]->powerOn();
+        loadMemoryBanks();
+        _writeEnabled = false;
 
         _dll.registerMonitor([this](Frame frame) { this->receivedFrame(frame); });
     }
@@ -91,6 +121,11 @@ namespace Dali
             Outputs::Base *output = _deviceTypes[i]->output();
             if (output) output->process();
         }
+
+        // Deferred save of changed memory banks (IEC 62386-102 9.17): after DALI_NVM_SAVE_DELAY_US without
+        // further changes and only while the bus is idle (writing the flash can stall the CPU, e.g. on the RP2040).
+        if (_nvmPending && (micros() - _nvmChangeTime) >= DALI_NVM_SAVE_DELAY_US && !_dll.busy())
+            saveMemoryBanks();
     }
 
     void Slave::receivedFrame(Frame frame)
@@ -147,6 +182,18 @@ namespace Dali
         const uint8_t enabledDeviceType = _enabledDeviceType;
         _enabledDeviceType = DEVICE_TYPE_NONE;
 
+        // writeEnableState is set to DISABLED by every accepted command except the ones needed for
+        // writing (IEC 62386-102 9.10.6.1): DTR0/1/2, WRITE MEMORY LOCATION (- NO REPLY) and QUERY CONTENT DTR0/1/2.
+        // ENABLE WRITE MEMORY sets it again (second frame), READ MEMORY LOCATION disables it as well.
+        if (special)
+        {
+            if (address != SPECIAL_SET_DTR0 && address != SPECIAL_SET_DTR1 && address != SPECIAL_SET_DTR2 &&
+                address != SPECIAL_WRITE_MEMORY_LOCATION && address != SPECIAL_WRITE_MEMORY_LOCATION_NO_REPLY)
+                _writeEnabled = false;
+        }
+        else if ((address & 0x01) == 0 || (data != QUERY_DTR && data != QUERY_DTR1 && data != QUERY_DTR2))
+            _writeEnabled = false;
+
         if (special)
             handleSpecialCommand(frame, address, data);
         else if ((address & 0x01) == 0)
@@ -190,8 +237,14 @@ namespace Dali
             case SPECIAL_ENABLE_DEVICE_TYPE:
                 _enabledDeviceType = data;
                 break;
+            case SPECIAL_WRITE_MEMORY_LOCATION:
+                writeMemoryLocation(data, true);
+                break;
+            case SPECIAL_WRITE_MEMORY_LOCATION_NO_REPLY:
+                writeMemoryLocation(data, false);
+                break;
             default:
-                // TODO: PING, PHYSICAL SELECTION, WRITE MEMORY LOCATION
+                // TODO: PING, PHYSICAL SELECTION
                 break;
         }
     }
@@ -332,6 +385,15 @@ namespace Dali
                 longAddress(DALI_LONG_ADDRESS_NONE);
                 setLevel(254);
                 break;
+            case RESET_MEM:
+                resetMemoryBanks();
+                break;
+            case ENABLE_WRITE_MEMORY:
+                _writeEnabled = true;
+                break;
+            case READ_MEMORY_LOCATION:
+                readMemoryLocation();
+                break;
             case ARC_TO_DTR:
                 _dtr0 = _actualLevel;
                 break;
@@ -378,7 +440,7 @@ namespace Dali
                 if (_shortAddress == DALI_SHORT_ADDRESS_NONE) answer(YES);
                 break;
             case QUERY_VERSION:
-                answer(0x08); // IEC 62386-102 edition 2.0 (DALI-2)
+                answer(MemoryBanks::Bank0::VERSION_102); // same value as memory bank 0, location 0x16
                 break;
             case QUERY_DTR:
                 answer(_dtr0);
@@ -436,7 +498,7 @@ namespace Dali
                 break;
 
             default:
-                // TODO: fading (UP, DOWN, fade time/rate), scenes, GO TO LAST, IDENTIFY, memory banks, failure states
+                // TODO: fading (UP, DOWN, fade time/rate), scenes, GO TO LAST, IDENTIFY, failure states
                 break;
         }
     }
@@ -460,6 +522,115 @@ namespace Dali
         DeviceTypes::Answer response;
         deviceType->handleCommand(*this, command, response);
         if (response.send) answer(response.value);
+    }
+
+    void Slave::readMemoryLocation()
+    {
+        // IEC 62386-102 9.10.5, 11.5.34: discarded if the bank is not implemented
+        MemoryBanks::Base *bank = memoryBank(_dtr1);
+        if (!bank) return;
+
+        uint8_t value;
+        const bool implemented = bank->read(_dtr0, value);
+        // DTR0 is incremented below 0xFF, also for locations that are not implemented
+        if (_dtr0 < 0xFF) _dtr0++;
+        if (implemented) answer(value);
+    }
+
+    void Slave::writeMemoryLocation(uint8_t data, bool reply)
+    {
+        // IEC 62386-102 9.10.6, 11.7.17: discarded if write is not enabled or the bank is not implemented
+        if (!_writeEnabled) return;
+        MemoryBanks::Base *bank = memoryBank(_dtr1);
+        if (!bank) return;
+
+        const bool written = bank->write(_dtr0, data);
+        if (_dtr0 < 0xFF) _dtr0++;
+        if (written)
+        {
+            checkMemoryBankDirty(*bank);
+            if (reply) answer(data);
+        }
+        // not written: answer NO (9.10.6.2)
+    }
+
+    void Slave::resetMemoryBanks()
+    {
+        // IEC 62386-102 11.4.5: DTR0 = 0: all implemented and unlocked banks except bank 0, else bank DTR0
+        for (uint8_t i = 0; i < _memoryBankCount; i++)
+        {
+            MemoryBanks::Base &bank = *_memoryBanks[i];
+            if (_dtr0 != 0 && bank.number() != _dtr0) continue;
+            if (bank.reset())
+            {
+                checkMemoryBankDirty(bank);
+                DALI_LOGI("Slave<%p>: memory bank %u reset", (void *)this, (unsigned)bank.number());
+            }
+        }
+    }
+
+    void Slave::checkMemoryBankDirty(MemoryBanks::Base &bank)
+    {
+        if (!bank.dirty()) return;
+        if (!_storage)
+        {
+            bank.clearDirty(); // nothing to save to
+            return;
+        }
+        _nvmPending = true;
+        _nvmChangeTime = micros();
+    }
+
+    void Slave::memoryBankKey(const MemoryBanks::Base &bank, char *key, size_t size) const
+    {
+        // e.g. "g0mb1": logical unit 0, memory bank 1 (max. 15 characters for NVS)
+        snprintf(key, size, "g%umb%u", (unsigned)_bank0.index(), (unsigned)bank.number());
+    }
+
+    void Slave::loadMemoryBanks()
+    {
+        if (!_storage) return;
+        char key[Storage::Base::KEY_MAX_LENGTH + 1];
+        for (uint8_t i = 0; i < _memoryBankCount; i++)
+        {
+            MemoryBanks::Base &bank = *_memoryBanks[i];
+            if (!bank.persistentData() || bank.persistentSize() == 0) continue;
+            memoryBankKey(bank, key, sizeof(key));
+            // missing or invalid data: the bank keeps its factory values
+            if (_storage->load(key, bank.persistentVersion(), bank.persistentData(), bank.persistentSize()))
+                DALI_LOGI("Slave<%p>: memory bank %u loaded", (void *)this, (unsigned)bank.number());
+            bank.clearDirty();
+        }
+    }
+
+    void Slave::saveMemoryBanks()
+    {
+        _nvmPending = false;
+        if (!_storage) return;
+        char key[Storage::Base::KEY_MAX_LENGTH + 1];
+        for (uint8_t i = 0; i < _memoryBankCount; i++)
+        {
+            MemoryBanks::Base &bank = *_memoryBanks[i];
+            if (!bank.dirty()) continue;
+            memoryBankKey(bank, key, sizeof(key));
+            if (_storage->save(key, bank.persistentVersion(), bank.persistentData(), bank.persistentSize()))
+            {
+                bank.clearDirty();
+                DALI_LOGI("Slave<%p>: memory bank %u saved", (void *)this, (unsigned)bank.number());
+            }
+            else
+            {
+                // try again later
+                _nvmPending = true;
+                _nvmChangeTime = micros();
+                DALI_LOGE("Slave<%p>: saving memory bank %u failed", (void *)this, (unsigned)bank.number());
+            }
+        }
+    }
+
+    void Slave::flush()
+    {
+        if (_nvmPending) saveMemoryBanks();
     }
 
     bool Slave::confirmRepeated(const Frame &frame, uint8_t deviceType)

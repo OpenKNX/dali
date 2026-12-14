@@ -8,6 +8,11 @@ idf_component_register(
         "src/Dali/Slave.cpp"
         "src/Dali/DeviceTypes/Dt6Led.cpp"
         "src/Dali/DeviceTypes/Dt7Switching.cpp"
+        "src/Dali/MemoryBanks/Base.cpp"
+        "src/Dali/MemoryBanks/Bank0.cpp"
+        "src/Dali/MemoryBanks/Bank1.cpp"
+        "src/Dali/Storage/Base.cpp"
+        "src/Dali/Storage/Nvs.cpp"
         "src/Dali/Outputs/Gpio.cpp"
         "src/Dali/Outputs/Pwm.cpp"
         "src/Dali/Receiver/Base.cpp"
@@ -15,5 +20,5 @@ idf_component_register(
         "src/Dali/Transmitter/Base.cpp"
         "src/Dali/Transmitter/Rmt.cpp"
     INCLUDE_DIRS "src"
-    REQUIRES esp_driver_rmt esp_driver_gpio esp_driver_ledc esp_timer esp_hw_support
+    REQUIRES esp_driver_rmt esp_driver_gpio esp_driver_ledc esp_timer esp_hw_support nvs_flash
 )

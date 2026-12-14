@@ -227,6 +227,28 @@ namespace Dali
         return sendCommandFrame(address, command, isGroup, response, sendTwice);
     }
 
+    void Master::selectMemoryLocation(uint8_t bank, uint8_t location)
+    {
+        sendSpecialCommand(SpecialCommand::SET_DTR1, bank);
+        sendSpecialCommand(SpecialCommand::SET_DTR, location);
+    }
+
+    uint32_t Master::sendReadMemoryLocation(uint8_t address, bool isGroup)
+    {
+        return sendCommand(address, Command::READ_MEMORY_LOCATION, isGroup, true);
+    }
+
+    void Master::sendEnableWriteMemory(uint8_t address, bool isGroup)
+    {
+        sendCommand(address, Command::ENABLE_WRITE_MEMORY, isGroup, false); // config command: sent twice
+    }
+
+    uint32_t Master::sendWriteMemoryLocation(uint8_t data, bool reply)
+    {
+        if (reply) return sendSpecialCommand(SpecialCommand::WRITE_MEMORY_LOCATION, data, true);
+        return sendSpecialCommand(SpecialCommand::WRITE_MEMORY_LOCATION_NOREPLY, data, false);
+    }
+
     uint32_t Master::sendRaw(Frame frame, bool response)
     {
         lock();

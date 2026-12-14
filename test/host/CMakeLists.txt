@@ -24,6 +24,10 @@ add_library(dali_host STATIC
     ${DALI_SRC}/Dali/DataLinkLayer/Loop.cpp
     ${DALI_SRC}/Dali/DeviceTypes/Dt6Led.cpp
     ${DALI_SRC}/Dali/DeviceTypes/Dt7Switching.cpp
+    ${DALI_SRC}/Dali/MemoryBanks/Base.cpp
+    ${DALI_SRC}/Dali/MemoryBanks/Bank0.cpp
+    ${DALI_SRC}/Dali/MemoryBanks/Bank1.cpp
+    ${DALI_SRC}/Dali/Storage/Base.cpp
 )
 target_include_directories(dali_host PUBLIC ${DALI_SRC})
 target_compile_options(dali_host PRIVATE -Wall -Wextra -Wno-unused-parameter)
@@ -35,6 +39,7 @@ add_executable(dali_host_test
     test_config.cpp
     test_device_types.cpp
     test_search.cpp
+    test_memory_banks.cpp
 )
 target_include_directories(dali_host_test PRIVATE support)
 target_link_libraries(dali_host_test PRIVATE dali_host GTest::gtest_main)
