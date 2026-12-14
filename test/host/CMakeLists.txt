@@ -40,6 +40,7 @@ add_executable(dali_host_test
     test_device_types.cpp
     test_search.cpp
     test_memory_banks.cpp
+    test_answers.cpp
 )
 target_include_directories(dali_host_test PRIVATE support)
 target_link_libraries(dali_host_test PRIVATE dali_host GTest::gtest_main)

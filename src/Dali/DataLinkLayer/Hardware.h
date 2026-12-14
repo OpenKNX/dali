@@ -2,6 +2,7 @@
 #include "Dali/Platform.h"
 #include <queue>
 
+#include "Dali/DataLinkLayer/AnswerCollector.h"
 #include "Dali/DataLinkLayer/Base.h"
 #include "Dali/Frame.h"
 #include "Dali/Receiver/Base.h"
@@ -20,6 +21,8 @@ namespace Dali
             std::queue<Frame> _rxQueue;
 
             Frame _txFrame;
+            /** Answers of the slaves on this data link layer to the frame passed to the monitors right now. */
+            AnswerCollector _answers;
 
             Transmitter::Base *_txTransmitter = nullptr;
             Receiver::Base *_rxReceiver = nullptr;

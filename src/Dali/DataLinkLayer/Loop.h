@@ -3,6 +3,7 @@
 #include <deque>
 #include <vector>
 
+#include "Dali/DataLinkLayer/AnswerCollector.h"
 #include "Dali/DataLinkLayer/Base.h"
 #include "Dali/Frame.h"
 
@@ -19,16 +20,15 @@ namespace Dali
          * - no answer:            nothing
          * - one or equal answers: one backward frame with the ref of the forward frame
          * - different answers:    one frame with DALI_FRAME_ERROR | DALI_FRAME_COLLISION (like a real bus)
+         * The merging (AnswerCollector) is the same as in DataLinkLayer::Hardware.
          */
         class Loop : public Base
         {
             std::deque<Frame> _queue;
-            std::vector<Frame> _slotAnswers;
-            bool _inSlot = false;
+            AnswerCollector _answers;
             std::vector<Frame> _log;
 
             void deliver(const Frame &frame);
-            void deliverAnswers(const Frame &forward);
 
           public:
             bool transmitFrame(Frame frame) override;

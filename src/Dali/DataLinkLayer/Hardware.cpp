@@ -24,6 +24,10 @@ namespace DataLinkLayer
         }
 
         frame.timestamp = micros();
+
+        // answers of the slaves on this bus unit are merged into one backward frame (IEC 62386-101 9.6.2)
+        if (_answers.collect(frame)) return true;
+
         _txQueue.push(frame);
         return true;
     };
@@ -46,7 +50,15 @@ namespace DataLinkLayer
 
         if (_txTransmitter->transmitting())
         {
-            if (_txFrame.data == frame.data && _txFrame.size == frame.size)
+            if (_txFrame.flags & DALI_FRAME_CORRUPTED)
+            {
+                // own corrupted backward frame: the receiver cannot decode it
+                frame.flags |= DALI_FRAME_BACKWARD | DALI_FRAME_ECHO | DALI_FRAME_COLLISION | DALI_FRAME_ERROR;
+                frame.ref = _txFrame.ref;
+                frame.data = 0;
+                frame.size = 0;
+            }
+            else if (_txFrame.data == frame.data && _txFrame.size == frame.size)
             {
                 frame.flags |= _txFrame.flags;  // apply flags from txFrame
                 frame.flags |= DALI_FRAME_ECHO; // apply echo
@@ -113,7 +125,12 @@ namespace DataLinkLayer
 
         // Serial.printf("Rx<%u>: %u: Frame 0x%08X (S: %u - F: %u)\n", _rxReceiver->pin(), micros(), rxFrame.data, rxFrame.size, rxFrame.flags);
 
+        // Slaves on this data link layer answer while the frame is passed to them. Their answers are
+        // collected and sent as one backward frame, a corrupted one if they differ.
+        _answers.begin();
         notifyMonitors(rxFrame);
+        Frame answer;
+        if (_answers.end(rxFrame, answer)) _txQueue.push(answer);
     }
 
     void Hardware::processTransmit()
@@ -144,7 +161,10 @@ namespace DataLinkLayer
         _txQueue.pop();
 
         // Serial.printf("Tx<%u>: %u: Frame 0x%08X (S: %u - F: %u)\n", _txTransmitter->pin(), micros(), _txFrame.data, _txFrame.size, _txFrame.flags);
-        _txTransmitter->transmitFrame(_txFrame);
+        if (_txFrame.flags & DALI_FRAME_CORRUPTED)
+            _txTransmitter->transmitCorrupted(DALI_CORRUPTED_FRAME_ACTIVE_US);
+        else
+            _txTransmitter->transmitFrame(_txFrame);
         _nextResponse = false;
     }
 

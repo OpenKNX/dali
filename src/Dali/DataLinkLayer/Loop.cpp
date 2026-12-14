@@ -11,11 +11,7 @@ namespace Dali
             frame.timestamp = micros();
 
             // answers to the forward frame that is delivered right now
-            if (_inSlot && (frame.flags & DALI_FRAME_BACKWARD))
-            {
-                _slotAnswers.push_back(frame);
-                return true;
-            }
+            if (_answers.collect(frame)) return true;
 
             _queue.push_back(frame);
             return true;
@@ -37,43 +33,22 @@ namespace Dali
 
                 frame.flags |= DALI_FRAME_FORWARD;
 
-                _inSlot = true;
-                _slotAnswers.clear();
+                _answers.begin();
                 deliver(frame);
-                _inSlot = false;
-
-                deliverAnswers(frame);
+                Frame answer;
+                if (_answers.end(frame, answer))
+                {
+                    answer.timestamp = micros();
+                    if (answer.flags & DALI_FRAME_CORRUPTED)
+                    {
+                        // what the receivers see: a corrupted frame without data
+                        answer.flags = DALI_FRAME_BACKWARD | DALI_FRAME_ERROR | DALI_FRAME_COLLISION;
+                        answer.data = 0;
+                        answer.size = 0;
+                    }
+                    deliver(answer);
+                }
             }
-        }
-
-        void Loop::deliverAnswers(const Frame &forward)
-        {
-            if (_slotAnswers.empty()) return;
-
-            Frame answer;
-            answer.flags = DALI_FRAME_BACKWARD;
-            answer.ref = forward.ref;
-            answer.timestamp = micros();
-
-            bool equal = true;
-            for (const Frame &a : _slotAnswers)
-                if (a.data != _slotAnswers[0].data || a.size != _slotAnswers[0].size) equal = false;
-
-            if (equal)
-            {
-                answer.data = _slotAnswers[0].data;
-                answer.size = _slotAnswers[0].size;
-            }
-            else
-            {
-                // like the hardware data link layer: collision without data
-                answer.flags |= DALI_FRAME_ERROR | DALI_FRAME_COLLISION;
-                answer.data = 0;
-                answer.size = 0;
-            }
-
-            _slotAnswers.clear();
-            deliver(answer);
         }
 
         void Loop::deliver(const Frame &frame)

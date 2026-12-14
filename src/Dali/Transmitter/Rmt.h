@@ -20,6 +20,7 @@ namespace Dali
           public:
             Rmt(DataLinkLayer::Hardware *dll, uint pin);
             void transmitFrame(Frame frame) override;
+            void transmitCorrupted(unsigned long activeUs) override;
             void encode(Frame frame, rmt_symbol_word_t *symbols);
         };
     } // namespace Transmitter

@@ -60,6 +60,125 @@ At present, only the RMT and PIO implementations are available. In theory, a sof
 
  
 
+## Slave (control gear)
+
+A `Dali::Slave` is one logical DALI control gear unit (IEC 62386-102) with its own short address, groups,
+DTRs and memory banks. It does not own the data link layer: all slaves of one bus share the same
+`DataLinkLayer` object, and `dll.process()` is called once per bus, `slave.process()` once per slave.
+What the gear actually switches or dims is defined by a device type (`DeviceTypes::Dt6Led`, `DeviceTypes::Dt7Switching`, ...)
+that drives an output (`Outputs::Gpio`, `Outputs::Pwm`, ...).
+
+All objects are created statically and must outlive the slave. Device types, memory banks, bus unit and
+storage are attached **before** `slave.init()`; `dll.init()` comes first.
+
+### One slave
+
+```
+#include "Dali/DataLinkLayer/Hardware.h"
+#include "Dali/Slave.h"
+#include "Dali/DeviceTypes/Dt6Led.h"
+#include "Dali/MemoryBanks/Bank1.h"
+#include "Dali/Outputs/Pwm.h"
+#include "Dali/Storage/Nvs.h"           // Arduino/RP2040: Dali/Storage/LittleFs.h
+
+static Dali::DataLinkLayer::Hardware dll;              // one per bus
+
+static Dali::Outputs::Pwm ledOutput(LED_PIN, LEDC_CHANNEL_0, LEDC_TIMER_0);
+static Dali::DeviceTypes::Dt6Led ledDt(ledOutput);     // DT6: dimmable LED
+static Dali::MemoryBanks::Bank1 ledBank1;              // optional: OEM data
+static Dali::BusUnitInfo unit;                         // GTIN, serial number, versions (memory bank 0)
+static Dali::Storage::Nvs storage;                     // optional: keeps memory bank 1 over a power cycle
+static Dali::Slave led(dll);
+
+void setup()
+{
+    // nvs_flash_init();                // ESP-IDF, before the storage is used (Arduino/RP2040: LittleFS.begin())
+    unit.setGtin(0);                    // fill in the device data (see below)
+    unit.setId(serialNumber);
+    unit.firmwareMajor = 1;
+    unit.controlGearUnits = 1;
+
+    dll.init(TX_PIN, RX_PIN);
+
+    led.busUnit(unit, 0);               // index 0 of 1 logical unit
+    led.storage(storage);
+    led.addMemoryBank(ledBank1);
+    led.addDeviceType(ledDt);
+    led.init();                         // power on: power on level, new random address, load memory banks
+}
+
+void loop()                             // ESP-IDF: a task with a 1 ms period
+{
+    dll.process();                      // once per bus
+    led.process();                      // fading of the outputs, deferred saving, initialisation timeout
+}
+```
+
+The minimum is `Slave slave(dll); slave.addDeviceType(dt); slave.init();`. Without `busUnit()` memory bank 0 shows
+zeros (GTIN, serial number, versions) and one logical unit; without `storage()` memory bank 1 is lost at power off.
+
+After `init()` the slave has no short address. It gets one from the master via the random address search
+(INITIALISE, RANDOMISE, COMPARE, ...) or with DTR0 + SET SHORT ADDRESS (`DTR_AS_SHORT`) to `unaddressed()` gear.
+
+### Two (or more) slaves on one chip
+
+Several slaves on one chip and one bus form **one bus unit with several logical control gear units**
+(IEC 62386-102 9.10.7). Each slave has its own short address, groups, DTRs, write enable and memory bank 1;
+they share the data link layer, the `BusUnitInfo` and the storage:
+
+```
+static Dali::DataLinkLayer::Hardware dll;              // shared bus
+static Dali::BusUnitInfo unit;                         // shared: equal memory bank 0 locations 0x03-0x19
+static Dali::Storage::Nvs storage;                     // shared: keys "g<index>mb<bank>", e.g. g0mb1, g1mb1
+
+// gear 0: relay (DT7)
+static Dali::Outputs::Gpio relayOutput(RELAY_PIN);
+static Dali::DeviceTypes::Dt7Switching relayDt(relayOutput);
+static Dali::MemoryBanks::Bank1 relayBank1;
+static Dali::Slave relay(dll);
+
+// gear 1: dimmable LED (DT6)
+static Dali::Outputs::Pwm ledOutput(LED_PIN, LEDC_CHANNEL_0, LEDC_TIMER_0);
+static Dali::DeviceTypes::Dt6Led ledDt(ledOutput);
+static Dali::MemoryBanks::Bank1 ledBank1;
+static Dali::Slave led(dll);
+
+void setup()
+{
+    unit.controlGearUnits = 2;          // number of slaves (memory bank 0, location 0x19)
+    dll.init(TX_PIN, RX_PIN);
+
+    relay.busUnit(unit, 0);             // index 0 (memory bank 0, location 0x1A)
+    relay.storage(storage);
+    relay.addMemoryBank(relayBank1);
+    relay.addDeviceType(relayDt);
+    relay.init();
+
+    led.busUnit(unit, 1);               // index 1
+    led.storage(storage);
+    led.addMemoryBank(ledBank1);
+    led.addDeviceType(ledDt);
+    led.init();
+}
+
+void loop()
+{
+    dll.process();                      // once for the bus, not per slave
+    relay.process();
+    led.process();
+}
+```
+
+Rules:
+- every slave needs its **own** device type, output and memory bank objects; only `dll`, `unit` and `storage` are shared,
+- the index passed to `busUnit()` must be unique (0 to `controlGearUnits - 1`), it also separates the storage keys,
+- one slave can carry several device types (`addDeviceType()` up to `DALI_MAX_DEVICE_TYPES`), several slaves are
+  needed when the outputs shall be addressed separately.
+
+When several slaves of one chip answer the same broadcast or group query, the data link layer merges their
+answers into one backward frame (IEC 62386-101 9.6.2): identical answers are sent once, different answers as a
+corrupted frame (active for 1.6 ms), which the master sees as a collision. A slave answering NO does not count.
+
 ## Slave: memory banks and storage
 
 Memory banks follow IEC 62386-102 9.10. Bank 0 is built into every `Dali::Slave`, further banks

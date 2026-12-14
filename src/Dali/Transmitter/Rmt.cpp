@@ -44,6 +44,19 @@ namespace Dali
             transmitting(true);
         }
 
+        void Rmt::transmitCorrupted(unsigned long activeUs)
+        {
+            // one long active pulse (level 1 = bus active, like the start bit), then idle for 2 TE
+            rmt_symbol_word_t symbols[1];
+            symbols[0].level0 = 1;
+            symbols[0].duration0 = activeUs; // 1 tick = 1 us
+            symbols[0].level1 = 0;
+            symbols[0].duration1 = DALI_TE_TO_RMT(DALI_TE) * 2;
+            ESP_ERROR_CHECK(rmt_transmit(_channelHandle, _copyEncoder, symbols, sizeof(symbols), &_transmitConfig));
+
+            transmitting(true);
+        }
+
         void Rmt::encode(Frame frame, rmt_symbol_word_t *symbols)
         {
             int bit_count = 0;

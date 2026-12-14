@@ -31,6 +31,21 @@ namespace Dali
             pio_sm_put(DaliPioManager.pio(), _sm, reversed);
             transmitting(true);
         }
+
+        void Pio::transmitCorrupted(unsigned long activeUs)
+        {
+            // The PIO program only sends Manchester coded bits (max. 2 TE active). For the long active pulse
+            // the pin is set directly while the state machine waits for the next frame.
+            while (!pio_sm_is_tx_fifo_empty(DaliPioManager.pio(), _sm))
+                delay(1);
+            delayMicroseconds(DALI_TE_TO_US(4)); // let the stop bits of a running frame end
+
+            const uint32_t mask = 1u << _pin;
+            transmitting(true);
+            pio_sm_set_pins_with_mask(DaliPioManager.pio(), _sm, mask, mask); // active
+            delayMicroseconds(activeUs);
+            pio_sm_set_pins_with_mask(DaliPioManager.pio(), _sm, 0, mask); // idle
+        }
     } // namespace Transmitter
 } // namespace Dali
 #endif
