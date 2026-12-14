@@ -1,5 +1,6 @@
 #pragma once
 #include "Dali/Platform.h"
+#include "Dali/Outputs/Base.h"
 
 namespace Dali
 {
@@ -32,6 +33,9 @@ namespace Dali
 
             /** Device type number, e.g. 6 or 7. */
             virtual uint8_t type() const = 0;
+
+            /** Hardware output of this device type, nullptr if none. Slave::process() calls its process(). */
+            virtual Outputs::Base *output() { return nullptr; }
 
             /** Called by Slave::init(). */
             virtual void init(Slave &slave) {}

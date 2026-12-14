@@ -5,22 +5,22 @@
 
 namespace Dali
 {
-    class DataLinkLayer;
+    namespace DataLinkLayer { class Hardware; }
 
     namespace Transmitter
     {
         class Base
         {
-            friend class DataLinkLayer;
+            friend class DataLinkLayer::Hardware;
 
           protected:
             uint _pin;
             bool _transmitting = false;
             unsigned long _lastTime = 0;
-            DataLinkLayer *_dll;
+            DataLinkLayer::Hardware *_dll;
 
           public:
-            Base(DataLinkLayer *dll, uint pin) : _pin(pin), _dll(dll) {}
+            Base(DataLinkLayer::Hardware *dll, uint pin) : _pin(pin), _dll(dll) {}
             virtual void transmitFrame(Frame frame) = 0;
             virtual void process();
             bool transmitting();

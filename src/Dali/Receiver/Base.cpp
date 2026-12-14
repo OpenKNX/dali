@@ -1,5 +1,5 @@
 #include "Dali/Receiver/Base.h"
-#include "Dali/DataLinkLayer.h"
+#include "Dali/DataLinkLayer/Hardware.h"
 
 namespace Dali
 {

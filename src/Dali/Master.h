@@ -2,12 +2,14 @@
 #include "Dali/Platform.h"
 #include "Commands.h"
 #include "Dali/Frame.h"
-#include "DataLinkLayer.h"
+#include "Dali/DataLinkLayer/Base.h"
 #if defined(DALI_ARCH_ESP32)
   #include "freertos/FreeRTOS.h"
   #include "freertos/semphr.h"
 #elif defined(DALI_ARCH_RP2040)
   #include "pico/mutex.h"
+#elif defined(DALI_ARCH_HOST)
+  #include <mutex>
 #endif
 
 namespace Dali
@@ -32,22 +34,31 @@ namespace Dali
 
     class Master
     {
-        DataLinkLayer _dll;
+        DataLinkLayer::Base &_dll;
         std::vector<Response> _responses;
         #if defined(DALI_ARCH_ESP32)
             SemaphoreHandle_t _mutex;
         #elif defined(DALI_ARCH_RP2040)
             mutex_t _mutex;
+        #elif defined(DALI_ARCH_HOST)
+            std::mutex _mutex;
         #endif
         void lock();
         void unlock();
         void receivedFrame(Frame frame);
+        /** Sends a command frame, optionally twice (ref of the second frame = ref + 1). Returns ref. */
+        uint32_t sendCommandFrame(uint8_t address, uint8_t command, bool isGroup, bool response, bool twice);
+        /** Index of the response with this ref, RESPONSE_INDEX_NONE if there is none. */
         uint32_t getResponseIndex(uint32_t ref);
+        static constexpr uint32_t RESPONSE_INDEX_NONE = UINT32_MAX;
         void removeResponse(uint32_t ref);
 
         public:
-            Master();
-            void init(uint tx, uint rx, int rxTaskCore = DALI_TASK_CORE_AUTO);
+            /** The data link layer is not owned by the master. Initialise it before init(), call its process() cyclically (once per bus). */
+            explicit Master(DataLinkLayer::Base &dll);
+            /** Registers the master with the data link layer. */
+            void init();
+            /** Handles response timeouts. dll.process() must be called separately (once per bus). */
             void process();
 
             void registerMonitor(std::function<void(Frame)> callback);
@@ -58,8 +69,12 @@ namespace Dali
             uint32_t sendCommand(uint8_t address, uint8_t command, bool isGroup = false, bool response = false);
             /** Send a special command to an evg/group. Returns ref. */
             uint32_t sendSpecialCommand(uint8_t command, uint8_t value = 0x00, bool response = false);
-            /** Send an ExtendedCommand with a EnableDT before */
-            uint32_t sendExtendedCommand(uint8_t address, uint8_t deviceType, uint8_t command, bool isGroup = false, bool response = false);
+            /**
+             * Send an application extended command (224-255) with ENABLE DEVICE TYPE before.
+             * sendTwice: for extended configuration commands, sent as EDT, cmd, cmd (IEC 62386-209 11.3.4.2).
+             * Set DTRs before, a DTR between EDT and the command cancels EDT.
+             */
+            uint32_t sendExtendedCommand(uint8_t address, uint8_t deviceType, uint8_t command, bool isGroup = false, bool response = false, bool sendTwice = false);
             /** Send a raw telegram */
             uint32_t sendRaw(Frame frame, bool response = false);
 

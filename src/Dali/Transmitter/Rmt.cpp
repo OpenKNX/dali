@@ -7,7 +7,7 @@ namespace Dali
 {
     namespace Transmitter
     {
-        Rmt::Rmt(DataLinkLayer *dll, uint pin) : Base(dll, pin)
+        Rmt::Rmt(DataLinkLayer::Hardware *dll, uint pin) : Base(dll, pin)
         {
             _channelConfig = {
                 .gpio_num = (gpio_num_t)_pin,

@@ -9,7 +9,7 @@ namespace Dali
 {
     namespace Receiver
     {
-        Rmt::Rmt(DataLinkLayer *dll, uint pin, int taskCore) : Base(dll, pin)
+        Rmt::Rmt(DataLinkLayer::Hardware *dll, uint pin, int taskCore) : Base(dll, pin)
         {
             // digitalWrite(8, HIGH);
             sprintf(_taskName, "%s%d", "dalirmtrx", pin);

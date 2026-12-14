@@ -2,7 +2,8 @@
 # The test sketch src/main.cpp is not part of the component.
 idf_component_register(
     SRCS
-        "src/Dali/DataLinkLayer.cpp"
+        "src/Dali/DataLinkLayer/Hardware.cpp"
+        "src/Dali/DataLinkLayer/Loop.cpp"
         "src/Dali/Master.cpp"
         "src/Dali/Slave.cpp"
         "src/Dali/DeviceTypes/Dt6Led.cpp"

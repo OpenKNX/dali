@@ -1,4 +1,4 @@
-#include "Dali/DataLinkLayer.h"
+#include "Dali/DataLinkLayer/Hardware.h"
 
 #ifdef DALI_ARCH_ESP32
 #include "Dali/Receiver/Rmt.h"
@@ -11,7 +11,9 @@
 
 namespace Dali
 {
-    bool DataLinkLayer::transmitFrame(Frame frame)
+namespace DataLinkLayer
+{
+    bool Hardware::transmitFrame(Frame frame)
     {
         if (frame.size > 32) return false;
 
@@ -27,7 +29,7 @@ namespace Dali
     };
 
     // This function actually does more than it should—it takes on tasks typically handled by the network layer.
-    void DataLinkLayer::receivedFrame(Frame frame)
+    void Hardware::receivedFrame(Frame frame)
     {
         // check it response is in expeted time frame of 22TE.
         if (_nextResponse)
@@ -78,7 +80,7 @@ namespace Dali
         _rxQueue.push(frame);
     };
 
-    void DataLinkLayer::init(uint tx, uint rx, int rxTaskCore)
+    void Hardware::init(uint tx, uint rx, int rxTaskCore)
     {
         // Initialize the transmitter and receiver based on the architecture.
 #ifdef DALI_ARCH_ESP32
@@ -92,7 +94,7 @@ namespace Dali
 #endif
     };
 
-    void DataLinkLayer::process()
+    void Hardware::process()
     {
         _rxReceiver->process();
         processReceive();
@@ -102,7 +104,7 @@ namespace Dali
         _txTransmitter->process();
     };
 
-    void DataLinkLayer::processReceive()
+    void Hardware::processReceive()
     {
         if (_rxQueue.empty()) return;
 
@@ -111,11 +113,10 @@ namespace Dali
 
         // Serial.printf("Rx<%u>: %u: Frame 0x%08X (S: %u - F: %u)\n", _rxReceiver->pin(), micros(), rxFrame.data, rxFrame.size, rxFrame.flags);
 
-        for (std::function<void(Frame)> &callback : _callbackMonitors)
-            callback(rxFrame);
+        notifyMonitors(rxFrame);
     }
 
-    void DataLinkLayer::processTransmit()
+    void Hardware::processTransmit()
     {
         if (_txQueue.empty()) return;
 
@@ -147,43 +148,40 @@ namespace Dali
         _nextResponse = false;
     }
 
-    void DataLinkLayer::registerMonitor(std::function<void(Frame)> callback)
-    {
-        _callbackMonitors.push_back(callback);
-    }
 
-    bool DataLinkLayer::receiving()
+    bool Hardware::receiving()
     {
         return _rxReceiver->receiving();
     }
 
-    bool DataLinkLayer::transmitting()
+    bool Hardware::transmitting()
     {
         return _txTransmitter->transmitting();
     }
 
-    bool DataLinkLayer::busy()
+    bool Hardware::busy()
     {
         return _txQueue.size() > 0 || _txTransmitter->transmitting() || _rxReceiver->receiving();
     }
 
-    size_t DataLinkLayer::transmitQueueSize()
+    size_t Hardware::transmitQueueSize()
     {
         return _txQueue.size();
     }
 
-    size_t DataLinkLayer::receiveQueueSize()
+    size_t Hardware::receiveQueueSize()
     {
         return _rxQueue.size();
     }
 
-    unsigned long &DataLinkLayer::lastFrameReceived()
+    unsigned long &Hardware::lastFrameReceived()
     {
         return _lastFrameReceived;
     }
 
-    bool DataLinkLayer::connected()
+    bool Hardware::connected()
     {
         return _rxReceiver->connected();
     }
+} // namespace DataLinkLayer
 }; // namespace Dali

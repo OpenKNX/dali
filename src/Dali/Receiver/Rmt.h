@@ -36,7 +36,7 @@ static const rmt_symbol_word_t DALI_SYMBOL_STOP = {
 
 namespace Dali
 {
-    class DataLinkLayer;
+    namespace DataLinkLayer { class Hardware; }
 
     namespace Receiver
     {
@@ -52,7 +52,7 @@ namespace Dali
             QueueHandle_t _queueHandle;
 
           public:
-            Rmt(DataLinkLayer *dll, uint pin, int taskCore = DALI_TASK_CORE_AUTO);
+            Rmt(DataLinkLayer::Hardware *dll, uint pin, int taskCore = DALI_TASK_CORE_AUTO);
             static void interrupt(void *pvParameters);
             static void task(void *pvParameters);
             static bool callback(rmt_channel_handle_t channel, const rmt_rx_done_event_data_t *edata, void *user_data);

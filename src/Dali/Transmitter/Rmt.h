@@ -18,7 +18,7 @@ namespace Dali
             rmt_encoder_handle_t _copyEncoder;
 
           public:
-            Rmt(DataLinkLayer *dll, uint pin);
+            Rmt(DataLinkLayer::Hardware *dll, uint pin);
             void transmitFrame(Frame frame) override;
             void encode(Frame frame, rmt_symbol_word_t *symbols);
         };

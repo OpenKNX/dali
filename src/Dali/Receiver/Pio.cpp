@@ -5,7 +5,7 @@ namespace Dali
 {
     namespace Receiver
     {
-        Pio::Pio(DataLinkLayer *dll, uint pin) : Base(dll, pin)
+        Pio::Pio(DataLinkLayer::Hardware *dll, uint pin) : Base(dll, pin)
         {
             _sm = DaliPioManager.rxStateMachine();
             dali_rx_program_init(DaliPioManager.pio(), _sm, DaliPioManager.rxProgramOffset(), pin);

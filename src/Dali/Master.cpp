@@ -2,7 +2,7 @@
 
 namespace Dali
 {
-    Master::Master()
+    Master::Master(DataLinkLayer::Base &dll) : _dll(dll)
     {
     #if defined(DALI_ARCH_ESP32)
         _mutex = xSemaphoreCreateMutex();
@@ -16,6 +16,8 @@ namespace Dali
         xSemaphoreTake(_mutex, portMAX_DELAY);
     #elif defined(DALI_ARCH_RP2040)
         mutex_enter_blocking(&_mutex);
+    #elif defined(DALI_ARCH_HOST)
+        _mutex.lock();
     #endif
     }
 
@@ -24,13 +26,14 @@ namespace Dali
         xSemaphoreGive(_mutex);
     #elif defined(DALI_ARCH_RP2040)
         mutex_exit(&_mutex);
+    #elif defined(DALI_ARCH_HOST)
+        _mutex.unlock();
     #endif
     }
 
-    void Master::init(uint tx, uint rx, int rxTaskCore)
+    void Master::init()
     {
         lock();
-        _dll.init(tx, rx, rxTaskCore);
         _dll.registerMonitor([this](Frame frame) { this->receivedFrame(frame); });
         unlock();
     }
@@ -38,7 +41,6 @@ namespace Dali
     void Master::process()
     {
         lock();
-        _dll.process();
 
         // Index-Schleife statt range-for: erase() während range-for macht den Iterator ungültig
         for(size_t i = 0; i < _responses.size();)
@@ -76,7 +78,7 @@ namespace Dali
     void Master::removeResponse(uint32_t ref)
     {
         uint32_t index = getResponseIndex(ref);
-        if(index != -1)
+        if(index != RESPONSE_INDEX_NONE)
         {
             _responses.erase(_responses.begin() + index);
         }
@@ -92,7 +94,7 @@ namespace Dali
             }
         }
 
-        return -1;
+        return RESPONSE_INDEX_NONE;
     }
 
     Response Master::getResponse(uint32_t ref)
@@ -126,6 +128,8 @@ namespace Dali
 
     void Master::receivedFrame(Frame frame)
     {
+        // called from dll.process(), which is no longer run with the lock held
+        lock();
         for(Response &r : _responses)
         {
             if(r.ref == frame.ref)
@@ -142,6 +146,7 @@ namespace Dali
                 }
             }
         }
+        unlock();
     }
 
     void Master::sendArc(uint8_t address, uint8_t value, bool isGroup)
@@ -157,6 +162,12 @@ namespace Dali
 
     uint32_t Master::sendCommand(uint8_t address, uint8_t command, bool isGroup, bool response)
     {
+        // configuration commands 32-129 are sent twice
+        return sendCommandFrame(address, command, isGroup, response, command >= 32 && command <= 129);
+    }
+
+    uint32_t Master::sendCommandFrame(uint8_t address, uint8_t command, bool isGroup, bool response, bool twice)
+    {
         lock();
         Frame frame;
         frame.data = prepareCommand16(isGroup, address, true, command);
@@ -164,9 +175,8 @@ namespace Dali
         frame.size = 16;
         frame.ref = micros();
 
-        if(command >= 32 && command <= 129)
+        if(twice)
         {
-            // This is a configuration command so send it twice
             _dll.transmitFrame(frame);
             frame.ref += 1;
         }
@@ -211,11 +221,10 @@ namespace Dali
         return frame.ref;
     }
 
-    uint32_t Master::sendExtendedCommand(uint8_t address, uint8_t deviceType, uint8_t command, bool isGroup, bool response)
+    uint32_t Master::sendExtendedCommand(uint8_t address, uint8_t deviceType, uint8_t command, bool isGroup, bool response, bool sendTwice)
     {
         sendSpecialCommand(SpecialCommand::ENABLE_DT, deviceType, false);
-        uint32_t ref = sendCommand(address, command, isGroup, response);
-        return ref;
+        return sendCommandFrame(address, command, isGroup, response, sendTwice);
     }
 
     uint32_t Master::sendRaw(Frame frame, bool response)

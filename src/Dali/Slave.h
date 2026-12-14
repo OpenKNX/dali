@@ -3,7 +3,7 @@
 #include "Dali/Platform.h"
 #include "Dali/Frame.h"
 #include "Dali/DeviceTypes/Base.h"
-#include "DataLinkLayer.h"
+#include "Dali/DataLinkLayer/Base.h"
 
 #ifndef DALI_MAX_DEVICE_TYPES
 #define DALI_MAX_DEVICE_TYPES 4
@@ -19,7 +19,17 @@ namespace Dali
      */
     class Slave
     {
-        DataLinkLayer &_dll;
+      public:
+        /** Initialisation state for addressing (IEC 62386-102 9.14). */
+        enum class InitialisationState : uint8_t
+        {
+            Disabled,  // normal operation, addressing commands are ignored
+            Enabled,   // after INITIALISE, takes part in the search
+            Withdrawn, // after WITHDRAW, no longer answers COMPARE
+        };
+
+      private:
+        DataLinkLayer::Base &_dll;
 
         /** Short address 0-63, DALI_SHORT_ADDRESS_NONE (0xFF) if not assigned. */
         uint8_t _shortAddress = DALI_SHORT_ADDRESS_NONE;
@@ -27,6 +37,11 @@ namespace Dali
         uint32_t _longAddress = DALI_LONG_ADDRESS_NONE;
         /** Group membership, bit n = group n (0-15). */
         uint16_t _groups = 0;
+
+        InitialisationState _initialisationState = InitialisationState::Disabled;
+        unsigned long _initialisationStart = 0;
+        /** Search address for COMPARE, WITHDRAW, PROGRAM/QUERY SHORT ADDRESS, 24 bit. */
+        uint32_t _searchAddress = 0xFFFFFF;
 
         uint8_t _actualLevel = 0;
         uint8_t _powerOnLevel = 254;
@@ -56,7 +71,9 @@ namespace Dali
         /** Checks the address byte of a forward frame. true: frame is for this slave, false: ignore it. */
         bool isAddressed(const Frame &frame) const;
 
-        void handleSpecialCommand(uint8_t command, uint8_t data);
+        void handleSpecialCommand(const Frame &frame, uint8_t command, uint8_t data);
+        /** INITIALISE, RANDOMISE, COMPARE, ... (only in initialisation state). */
+        void handleAddressingCommand(const Frame &frame, uint8_t command, uint8_t data);
         void handleCommand(const Frame &frame, uint8_t command, uint8_t enabledDeviceType);
         void handleExtendedCommand(const Frame &frame, uint8_t command, uint8_t enabledDeviceType);
         /** Config commands must be received twice within 100 ms. true on the second frame. */
@@ -81,14 +98,14 @@ namespace Dali
         /** No device type enabled. */
         static constexpr uint8_t DEVICE_TYPE_NONE = 0xFF;
 
-        explicit Slave(DataLinkLayer &dll);
+        explicit Slave(DataLinkLayer::Base &dll);
 
         /** Attaches a device type. Call before init(). false if DALI_MAX_DEVICE_TYPES is reached or the type exists. */
         bool addDeviceType(DeviceTypes::Base &deviceType);
 
         /** Registers the slave with the DataLinkLayer, generates a new random long address and sets the power on level. Call once after dll.init(). */
         void init();
-        /** Slave specific processing. dll.process() must be called separately (once per bus). */
+        /** Slave specific processing: ends the initialisation state after 15 min, calls process() of the outputs of all device types. dll.process() must be called separately (once per bus). */
         void process();
 
         uint8_t shortAddress() const { return _shortAddress; }
@@ -96,6 +113,9 @@ namespace Dali
         uint32_t longAddress() const { return _longAddress; }
 
         uint16_t groups() const { return _groups; }
+
+        InitialisationState initialisationState() const { return _initialisationState; }
+        uint32_t searchAddress() const { return _searchAddress; }
 
         uint8_t actualLevel() const { return _actualLevel; }
         uint8_t minLevel() const { return _minLevel; }

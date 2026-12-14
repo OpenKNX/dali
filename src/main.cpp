@@ -2,9 +2,12 @@
 
 #include "Arduino.h"
 #include "Dali/Master.h"
+#include "Dali/DataLinkLayer/Hardware.h"
 
-Dali::Master m1;
-Dali::Master m2;
+Dali::DataLinkLayer::Hardware dll1;
+Dali::DataLinkLayer::Hardware dll2;
+Dali::Master m1(dll1);
+Dali::Master m2(dll2);
 
 uint32_t inttime = 0;
 uint8_t tdata;
@@ -54,13 +57,15 @@ void setup()
     delay(5000);
     printf("Setup\n");
 #ifdef ARDUINO_ARCH_ESP32
-    m1.init(7, 20);
-    m2.init(5, 8);
+    dll1.init(7, 20);
+    dll2.init(5, 8);
 #endif
 #ifdef ARDUINO_ARCH_RP2040
-    m1.init(17, 16);
-    m2.init(26, 18);
+    dll1.init(17, 16);
+    dll2.init(26, 18);
 #endif
+    m1.init();
+    m2.init();
     m1.registerMonitor(onDaliFrame1);
     m2.registerMonitor(onDaliFrame2);
     printf("Setup done\n");
@@ -73,6 +78,8 @@ uint32_t ref = 0;
 
 void loop()
 {
+    dll1.process();
+    dll2.process();
     m1.process();
     m2.process();
 

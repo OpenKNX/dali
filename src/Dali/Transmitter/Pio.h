@@ -11,7 +11,7 @@ namespace Dali
             uint _sm;
 
           public:
-            Pio(Dali::DataLinkLayer *dll, uint pin);
+            Pio(Dali::DataLinkLayer::Hardware *dll, uint pin);
             void transmitFrame(Frame frame) override;
         };
     } // namespace Transmitter

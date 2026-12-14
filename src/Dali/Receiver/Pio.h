@@ -5,7 +5,7 @@
 
 namespace Dali
 {
-    class DataLinkLayer;
+    namespace DataLinkLayer { class Hardware; }
 
     namespace Receiver
     {
@@ -21,7 +21,7 @@ namespace Dali
             void readBuffer();
 
           public:
-            Pio(Dali::DataLinkLayer *dll, uint pin);
+            Pio(Dali::DataLinkLayer::Hardware *dll, uint pin);
             void __not_in_flash_func(interrupt)();
             void process() override;
         };

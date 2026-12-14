@@ -5,26 +5,26 @@
 
 namespace Dali
 {
-    class DataLinkLayer;
+    namespace DataLinkLayer { class Hardware; }
 
     namespace Receiver
     {
         class Base
         {
-            friend class DataLinkLayer;
+            friend class DataLinkLayer::Hardware;
 
           protected:
             uint _pin;
             bool _receiving = false;
             unsigned long _lastTime = 0;
-            DataLinkLayer *_dll;
+            DataLinkLayer::Hardware *_dll;
 
             void startReceiving();
             void expireReceiving();
             void receivedFrame(Frame frame);
 
           public:
-            Base(DataLinkLayer *dll, uint pin) : _pin(pin), _dll(dll) {}
+            Base(DataLinkLayer::Hardware *dll, uint pin) : _pin(pin), _dll(dll) {}
             bool receiving();
             unsigned long lastReceiving();
             virtual void process();

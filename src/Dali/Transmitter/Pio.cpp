@@ -6,7 +6,7 @@ namespace Dali
 {
     namespace Transmitter
     {
-        Pio::Pio(DataLinkLayer *dll, uint pin) : Base(dll, pin)
+        Pio::Pio(DataLinkLayer::Hardware *dll, uint pin) : Base(dll, pin)
         {
             _sm = DaliPioManager.txStateMachine();
             dali_tx_program_init(DaliPioManager.pio(), _sm, DaliPioManager.txProgramOffset(), pin);

@@ -35,6 +35,7 @@ namespace Dali
             explicit Dt7Switching(Outputs::Base &output, uint8_t gearType = 0x00) : _output(output), _gearType(gearType) {}
 
             uint8_t type() const override { return TYPE; }
+            Outputs::Base *output() override { return &_output; }
             void init(Slave &slave) override;
             bool isConfigCommand(uint8_t opcode) const override;
             void handleCommand(Slave &slave, uint8_t opcode, Answer &answer) override;

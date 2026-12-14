@@ -1,5 +1,6 @@
 #pragma once
-// Platform abstraction: the library builds with Arduino (ESP32, RP2040) and with plain ESP-IDF.
+// Platform abstraction: the library builds with Arduino (ESP32, RP2040), with plain ESP-IDF
+// and on a host (e.g. Linux) for tests.
 
 #if defined(ARDUINO)
   #include <Arduino.h>
@@ -24,13 +25,29 @@
       return (unsigned long)esp_timer_get_time();
   }
 #else
-  #error "Dali: unsupported platform"
+  // Host (no Arduino, no ESP-IDF): time and random numbers are provided by the host environment,
+  // e.g. a test clock. No hardware, use DataLinkLayer::Loop.
+  #define DALI_ARCH_HOST
+  #include <math.h>
+  #include <stdint.h>
+  #include <stdio.h>
+  #include <vector>
+
+  typedef unsigned int uint;
+
+  /** Microseconds, implemented by the host environment. */
+  unsigned long micros();
+  /** Milliseconds, implemented by the host environment. */
+  unsigned long millis();
+  /** 32 bit random number, implemented by the host environment. */
+  uint32_t daliRandom32();
 #endif
 
 #if defined(DALI_ARCH_ESP32)
   #include "esp_random.h"
 #endif
 
+#if !defined(DALI_ARCH_HOST)
 /** 32 bit random number (hardware RNG on ESP32). */
 static inline uint32_t daliRandom32()
 {
@@ -42,6 +59,7 @@ static inline uint32_t daliRandom32()
     return (uint32_t)random();
 #endif
 }
+#endif
 
 // Logging: ESP_LOG with tag "dali" on ESP32, printf elsewhere. Format without trailing newline.
 #define DALI_LOG_TAG "dali"
@@ -54,8 +72,14 @@ static inline uint32_t daliRandom32()
 #else
   #define DALI_LOGE(format, ...) printf("E " DALI_LOG_TAG ": " format "\n", ##__VA_ARGS__)
   #define DALI_LOGW(format, ...) printf("W " DALI_LOG_TAG ": " format "\n", ##__VA_ARGS__)
-  #define DALI_LOGI(format, ...) printf("I " DALI_LOG_TAG ": " format "\n", ##__VA_ARGS__)
-  #define DALI_LOGD(format, ...) printf("D " DALI_LOG_TAG ": " format "\n", ##__VA_ARGS__)
+  #if defined(DALI_ARCH_HOST) && !defined(DALI_HOST_LOG_VERBOSE)
+    // host: info/debug only with DALI_HOST_LOG_VERBOSE, keeps test output readable
+    #define DALI_LOGI(format, ...) do { } while (0)
+    #define DALI_LOGD(format, ...) do { } while (0)
+  #else
+    #define DALI_LOGI(format, ...) printf("I " DALI_LOG_TAG ": " format "\n", ##__VA_ARGS__)
+    #define DALI_LOGD(format, ...) printf("D " DALI_LOG_TAG ": " format "\n", ##__VA_ARGS__)
+  #endif
 #endif
 
 /** Pass as rxTaskCore to let the library choose the core of the RX task. */

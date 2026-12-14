@@ -19,6 +19,9 @@ namespace Dali
 
             /** Power 0.0 (off) to 1.0 (full). */
             virtual void set(float power) = 0;
+
+            /** Cyclic processing (e.g. fading, monitoring). Called by Slave::process(). */
+            virtual void process() {}
         };
     } // namespace Outputs
 } // namespace Dali
