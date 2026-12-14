@@ -1,15 +1,57 @@
 #include "Slave.h"
+#include "Dali/Commands.h"
 
 namespace Dali
 {
+    // Address bytes of special commands used here (101CCCC1 / 110CCCC1)
+    static constexpr uint8_t SPECIAL_SET_DTR0 = 0xA3;
+    static constexpr uint8_t SPECIAL_ENABLE_DEVICE_TYPE = 0xC1;
+    static constexpr uint8_t SPECIAL_SET_DTR1 = 0xC3;
+    static constexpr uint8_t SPECIAL_SET_DTR2 = 0xC5;
+
+    static constexpr uint8_t YES = 0xFF;
+    static constexpr unsigned long REPEAT_TIMEOUT_US = 100000; // send twice within 100 ms
+
     Slave::Slave(DataLinkLayer &dll) : _dll(dll)
     {
+    }
+
+    bool Slave::addDeviceType(DeviceTypes::Base &deviceType)
+    {
+        if (_deviceTypeCount >= _deviceTypes.size()) return false;
+        if (findDeviceType(deviceType.type())) return false;
+
+        // insert sorted ascending (QUERY NEXT DEVICE TYPE reports in ascending order)
+        uint8_t i = _deviceTypeCount;
+        while (i > 0 && _deviceTypes[i - 1]->type() > deviceType.type())
+        {
+            _deviceTypes[i] = _deviceTypes[i - 1];
+            i--;
+        }
+        _deviceTypes[i] = &deviceType;
+        _deviceTypeCount++;
+        return true;
+    }
+
+    DeviceTypes::Base *Slave::findDeviceType(uint8_t type) const
+    {
+        for (uint8_t i = 0; i < _deviceTypeCount; i++)
+            if (_deviceTypes[i]->type() == type) return _deviceTypes[i];
+        return nullptr;
     }
 
     void Slave::init()
     {
         generateLongAddress();
         DALI_LOGI("Slave<%p>: long address 0x%06lX", (void *)this, (unsigned long)_longAddress);
+
+        // power on: go to power on level, device types initialise their outputs with it
+        _actualLevel = limitLevel(_powerOnLevel);
+        for (uint8_t i = 0; i < _deviceTypeCount; i++)
+        {
+            _deviceTypes[i]->init(*this);
+            DALI_LOGI("Slave<%p>: device type %u", (void *)this, (unsigned)_deviceTypes[i]->type());
+        }
 
         _dll.registerMonitor([this](Frame frame) { this->receivedFrame(frame); });
     }
@@ -40,6 +82,21 @@ namespace Dali
             return;
         }
 
+        if (frame.size != 16) return;
+
+        const uint8_t address = (frame.data >> 8) & 0xFF;
+        const uint8_t data = frame.data & 0xFF;
+        const bool special = (address & 0xE1) == 0xA1 || (address & 0xE1) == 0xC1;
+
+        // ENABLE DEVICE TYPE is only valid for the next frame, regardless of its address
+        const uint8_t enabledDeviceType = _enabledDeviceType;
+        _enabledDeviceType = DEVICE_TYPE_NONE;
+
+        // Any other frame between the two frames of a config command cancels it.
+        // ENABLE DEVICE TYPE is allowed in between (extended config commands are sent as EDT, cmd, EDT, cmd).
+        if (_repeatPending && frame.data != _repeatData && address != SPECIAL_ENABLE_DEVICE_TYPE)
+            _repeatPending = false;
+
         if (!isAddressed(frame))
         {
             DALI_LOGD("Slave<%p>: ignored frame 0x%08lX (size: %u, flags: 0x%02X)",
@@ -56,6 +113,262 @@ namespace Dali
                (unsigned)frame.size,
                (unsigned)frame.flags,
                (unsigned long)frame.timestamp);
+
+        if (special)
+            handleSpecialCommand(address, data);
+        else if ((address & 0x01) == 0)
+        {
+            // YAAAAAA0: direct arc power control, 0xFF (MASK) = stop fading
+            if (data != 0xFF) setLevel(limitLevel(data));
+        }
+        else if (data >= 224)
+            handleExtendedCommand(frame, data, enabledDeviceType);
+        else
+            handleCommand(frame, data, enabledDeviceType);
+    }
+
+    void Slave::handleSpecialCommand(uint8_t command, uint8_t data)
+    {
+        switch (command)
+        {
+            case SPECIAL_SET_DTR0:
+                _dtr0 = data;
+                break;
+            case SPECIAL_SET_DTR1:
+                _dtr1 = data;
+                break;
+            case SPECIAL_SET_DTR2:
+                _dtr2 = data;
+                break;
+            case SPECIAL_ENABLE_DEVICE_TYPE:
+                _enabledDeviceType = data;
+                break;
+            default:
+                // TODO: TERMINATE, INITIALISE, RANDOMISE, COMPARE, WITHDRAW, SEARCHADDR, PROGRAM/VERIFY/QUERY SHORT ADDRESS
+                break;
+        }
+    }
+
+    void Slave::handleCommand(const Frame &frame, uint8_t command, uint8_t enabledDeviceType)
+    {
+        // Configuration commands 32-129 must be received twice
+        if (command >= DEVICE_RESET && command <= ENABLE_WRITE_MEMORY && !confirmRepeated(frame, DEVICE_TYPE_NONE)) return;
+
+        if (command >= ADD_TO_GROUP && command < ADD_TO_GROUP + 16)
+        {
+            groups(_groups | (1 << (command - ADD_TO_GROUP)));
+            return;
+        }
+        if (command >= REMOVE_FROM_GROUP && command < REMOVE_FROM_GROUP + 16)
+        {
+            groups(_groups & ~(1 << (command - REMOVE_FROM_GROUP)));
+            return;
+        }
+
+        switch (command)
+        {
+            case OFF:
+                setLevel(0);
+                break;
+            case STEP_UP:
+                if (_actualLevel != 0 && _actualLevel < _maxLevel) setLevel(_actualLevel + 1);
+                break;
+            case STEP_DOWN:
+                if (_actualLevel != 0 && _actualLevel > _minLevel) setLevel(_actualLevel - 1);
+                break;
+            case RECALL_MAX:
+                setLevel(_maxLevel);
+                break;
+            case RECALL_MIN:
+                setLevel(_minLevel);
+                break;
+            case STEP_DOWN_AND_OFF:
+                if (_actualLevel == 0) break;
+                setLevel(_actualLevel <= _minLevel ? 0 : _actualLevel - 1);
+                break;
+            case ON_AND_STEP_UP:
+                if (_actualLevel == 0)
+                    setLevel(_minLevel);
+                else if (_actualLevel < _maxLevel)
+                    setLevel(_actualLevel + 1);
+                break;
+
+            case DEVICE_RESET:
+                for (uint8_t i = 0; i < _deviceTypeCount; i++) _deviceTypes[i]->reset(*this);
+                _minLevel = _physicalMinLevel;
+                _maxLevel = 254;
+                _powerOnLevel = 254;
+                groups(0);
+                longAddress(DALI_LONG_ADDRESS_NONE);
+                setLevel(254);
+                break;
+            case ARC_TO_DTR:
+                _dtr0 = _actualLevel;
+                break;
+            case DTR_AS_MAX:
+            {
+                uint8_t level = _dtr0;
+                if (level < _minLevel) level = _minLevel;
+                if (level > 254) level = 254;
+                _maxLevel = level;
+                if (_actualLevel > _maxLevel) setLevel(_maxLevel);
+                break;
+            }
+            case DTR_AS_MIN:
+            {
+                uint8_t level = _dtr0;
+                if (level < _physicalMinLevel) level = _physicalMinLevel;
+                if (level > _maxLevel) level = _maxLevel;
+                _minLevel = level;
+                if (_actualLevel != 0 && _actualLevel < _minLevel) setLevel(_minLevel);
+                break;
+            }
+            case DTR_AS_POWER_ON:
+                _powerOnLevel = _dtr0;
+                break;
+            case DTR_AS_SHORT:
+                if (_dtr0 == 0xFF)
+                    shortAddress(DALI_SHORT_ADDRESS_NONE);
+                else if ((_dtr0 & 0x81) == 0x01) // 0AAAAAA1
+                    shortAddress(_dtr0 >> 1);
+                break;
+
+            case QUERY_STATUS:
+            {
+                uint8_t status = 0;
+                if (_actualLevel != 0) status |= 0x04;                          // bit 2: lamp on
+                if (_shortAddress == DALI_SHORT_ADDRESS_NONE) status |= 0x40; // bit 6: short address is MASK
+                answer(status);
+                break;
+            }
+            case QUERY_CONTROL_GEAR:
+                answer(YES);
+                break;
+            case QUERY_MISSING_SHORT:
+                if (_shortAddress == DALI_SHORT_ADDRESS_NONE) answer(YES);
+                break;
+            case QUERY_VERSION:
+                answer(0x08); // IEC 62386-102 edition 2.0 (DALI-2)
+                break;
+            case QUERY_DTR:
+                answer(_dtr0);
+                break;
+            case QUERY_DTR1:
+                answer(_dtr1);
+                break;
+            case QUERY_DTR2:
+                answer(_dtr2);
+                break;
+            case QUERY_DEVICE_TYPE:
+                _nextDeviceTypeIndex = 0;
+                if (_deviceTypeCount == 0)
+                    answer(0);
+                else if (_deviceTypeCount == 1)
+                    answer(_deviceTypes[0]->type());
+                else
+                    answer(0xFF); // MASK: more than one, use QUERY NEXT DEVICE TYPE
+                break;
+            case QUERY_NEXT_DEVTYPE:
+                if (_deviceTypeCount > 1 && _nextDeviceTypeIndex < _deviceTypeCount)
+                    answer(_deviceTypes[_nextDeviceTypeIndex++]->type());
+                else
+                    answer(254); // no further device type
+                break;
+            case QUERY_PHYS_MIN:
+                answer(_physicalMinLevel);
+                break;
+            case QUERY_ACTUAL_LEVEL:
+                answer(_actualLevel);
+                break;
+            case QUERY_MAX_LEVEL:
+                answer(_maxLevel);
+                break;
+            case QUERY_MIN_LEVEL:
+                answer(_minLevel);
+                break;
+            case QUERY_POWER_ON_LEVEL:
+                answer(_powerOnLevel);
+                break;
+            case QUERY_GROUPS_0_7:
+                answer(_groups & 0xFF);
+                break;
+            case QUERY_GROUPS_8_15:
+                answer(_groups >> 8);
+                break;
+            case QUERY_ADDRH:
+                answer((_longAddress >> 16) & 0xFF);
+                break;
+            case QUERY_ADDRM:
+                answer((_longAddress >> 8) & 0xFF);
+                break;
+            case QUERY_ADDRL:
+                answer(_longAddress & 0xFF);
+                break;
+
+            default:
+                // TODO: fading (UP, DOWN, fade time/rate), scenes, GO TO LAST, IDENTIFY, memory banks, failure states
+                break;
+        }
+    }
+
+    void Slave::handleExtendedCommand(const Frame &frame, uint8_t command, uint8_t enabledDeviceType)
+    {
+        // Application extended commands are only valid directly after ENABLE DEVICE TYPE
+        if (enabledDeviceType == DEVICE_TYPE_NONE) return;
+
+        DeviceTypes::Base *deviceType = findDeviceType(enabledDeviceType);
+        if (!deviceType) return;
+
+        if (deviceType->isConfigCommand(command) && !confirmRepeated(frame, enabledDeviceType)) return;
+
+        DeviceTypes::Answer response;
+        deviceType->handleCommand(*this, command, response);
+        if (response.send) answer(response.value);
+    }
+
+    bool Slave::confirmRepeated(const Frame &frame, uint8_t deviceType)
+    {
+        if (_repeatPending && _repeatData == frame.data && _repeatDeviceType == deviceType &&
+            (frame.timestamp - _repeatTime) <= REPEAT_TIMEOUT_US)
+        {
+            _repeatPending = false;
+            return true;
+        }
+
+        _repeatPending = true;
+        _repeatData = frame.data;
+        _repeatDeviceType = deviceType;
+        _repeatTime = frame.timestamp;
+        return false;
+    }
+
+    void Slave::answer(uint8_t value)
+    {
+        Frame frame;
+        frame.data = value;
+        frame.size = 8;
+        frame.flags = DALI_FRAME_BACKWARD;
+        _dll.transmitFrame(frame);
+    }
+
+    uint8_t Slave::limitLevel(uint8_t level) const
+    {
+        if (level == 0) return 0;
+        if (level < _minLevel) return _minLevel;
+        if (level > _maxLevel) return _maxLevel;
+        return level;
+    }
+
+    void Slave::setLevel(uint8_t level)
+    {
+        if (level == _actualLevel) return;
+
+        const uint8_t oldLevel = _actualLevel;
+        _actualLevel = level;
+        DALI_LOGI("Slave<%p>: level %u -> %u", (void *)this, (unsigned)oldLevel, (unsigned)level);
+
+        for (uint8_t i = 0; i < _deviceTypeCount; i++)
+            _deviceTypes[i]->levelChanged(*this, oldLevel, level);
     }
 
     bool Slave::isAddressed(const Frame &frame) const
